@@ -18,7 +18,10 @@ import {
   type HookContext,
 } from "../../../shared/types.js";
 import type { SessionTier } from "../../../shared/efficiency-energy-logic.js";
-import { appendNoticeToToolMessage } from "../../../shared/actionable-bridge-logic.js";
+import {
+  appendNoticeToToolMessage,
+  stripEphemeralNoticesFromMessage,
+} from "../../../shared/actionable-bridge-logic.js";
 import type { TruncationOptions } from "./tool-result-hygiene-logic.js";
 import { DEFAULT_LANE_CAP_MS, DEFAULT_WARN_RATIO } from "./forecaster-logic.js";
 import type { SessionsReader, SessionsWriter } from "./sessions-io.js";
@@ -207,7 +210,18 @@ export default definePluginEntry({
       return { ...event, message: decoratedMessage };
     });
 
-    api.on("before_message_write", (event: HookEvent) => poll.onBeforeMessageWrite(event));
+    api.on("before_message_write", (event: HookEvent) => {
+      const pollDecision = poll.onBeforeMessageWrite(event);
+      if (pollDecision && typeof pollDecision === "object" && (pollDecision as { block?: boolean }).block) {
+        return pollDecision;
+      }
+      const rawEvent = (pollDecision ?? event) as HookEvent;
+      if (rawEvent && rawEvent.message) {
+        const cleanedMessage = stripEphemeralNoticesFromMessage(rawEvent.message);
+        return { ...rawEvent, message: cleanedMessage };
+      }
+      return rawEvent;
+    });
     api.on("agent_end", async (event: HookEvent, ctx?: HookContext) => {
       const sessionId = resolveSessionId(event, ctx);
       toolHygiene.onAgentEnd(sessionId);

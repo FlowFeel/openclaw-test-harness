@@ -89,11 +89,22 @@ export function startTurnEnergy(
 }
 
 export function evaluateEnergyGate(
-  _state: TurnEnergySliceState,
-  _config: TurnEnergySliceConfig,
-  _sessionId: string,
+  state: TurnEnergySliceState,
+  config: TurnEnergySliceConfig,
+  sessionId: string,
 ): { blocked: boolean; blockReason?: string } {
-  // Pure OWA Non-Gating: tool execution is never blocked due to energy exhaustion
+  // Hard 25-Action Ceiling (§6): At 25 actions in a single turn, halt further tool execution
+  // and mandate visible synthesis & child delegation (soft landing).
+  const energy = state.turnEnergy.get(sessionId);
+  if (energy && energy.actionsCount >= 25) {
+    return {
+      blocked: true,
+      blockReason:
+        "action_ceiling_reached: Maximum turn action limit (25) reached. Halt further tool execution, synthesize current findings, and delegate remaining inspection to child subagents (sessions_spawn).",
+    };
+  }
+
+  // Pure OWA Non-Gating: tool execution is otherwise never blocked due to energy exhaustion
   return { blocked: false };
 }
 

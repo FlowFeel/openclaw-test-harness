@@ -161,7 +161,10 @@ export function evaluateEconomicAdjustment(
     const step = rates.serialExecFrictionStep ?? 5;
     drain += baseDrain + serialExecOverflow(nextCounters, threshold) * step;
   } else if (kind === "zero_delta_poll") {
-    drain += rates.zeroDeltaPenaltyDrain;
+    // Compounded zero-delta poll penalty drain: 100E * 2^(n-1) where n is consecutive zeroDeltaPolls
+    const pollStreak = Math.max(1, nextCounters.zeroDeltaPolls);
+    const multiplier = Math.pow(2, pollStreak - 1);
+    drain += rates.zeroDeltaPenaltyDrain * multiplier;
     penaltiesDelta += rates.zeroDeltaPenaltyPoints;
   } else if (kind === "duplicate_args") {
     drain += rates.duplicateArgsPenaltyDrain;

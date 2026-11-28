@@ -100,6 +100,41 @@ export function renderActionableBridge(
 }
 
 /**
+ * Strips ephemeral energy/density warning notices from a message before writing to transcript.
+ */
+export function stripEphemeralNoticesFromMessage(message: unknown): unknown {
+  if (!message || typeof message !== "object") return message;
+  const msg = message as Record<string, unknown>;
+
+  const stripText = (text: string): string => {
+    return text
+      .replace(/\n*\s*\[⚡ Energy:[^\n]*\n*|⚡ Turn density high[\s\S]*/g, "")
+      .trimEnd();
+  };
+
+  if (Array.isArray(msg.content)) {
+    const cleanedContent: unknown[] = [];
+    for (const item of msg.content) {
+      if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") {
+        const cleanedText = stripText((item as { text: string }).text);
+        if (cleanedText.length > 0) {
+          cleanedContent.push({ ...(item as Record<string, unknown>), text: cleanedText });
+        }
+      } else {
+        cleanedContent.push(item);
+      }
+    }
+    return { ...msg, content: cleanedContent };
+  }
+
+  if (typeof msg.content === "string") {
+    return { ...msg, content: stripText(msg.content) };
+  }
+
+  return message;
+}
+
+/**
  * Non-destructively appends a formatted notice to a toolResult message
  * (supporting both string content and structured content block arrays).
  */

@@ -27,6 +27,18 @@ export function checkToolCircuitBreaker(
   toolName: string,
   params: unknown,
 ): { blocked: boolean; blockReason?: string } {
+  // In-Lane Sleep Gating (§6): Fast-reject shell commands containing sleep \d+ in interactive lanes
+  if (toolName === "exec" && params && typeof params === "object") {
+    const cmd = String((params as Record<string, unknown>).command ?? "");
+    if (/\bsleep\s+\d+/i.test(cmd)) {
+      return {
+        blocked: true,
+        blockReason:
+          "in_lane_sleep_forbidden: Synchronous sleep commands in interactive chat lanes are prohibited to prevent lane timeout kills. Dispatch long-running work via task_dispatch, durable_spawn, or process(yieldMs=...).",
+      };
+    }
+  }
+
   const res = evaluatePreToolCallCircuitBreaker(
     state.breaker,
     toolName,
