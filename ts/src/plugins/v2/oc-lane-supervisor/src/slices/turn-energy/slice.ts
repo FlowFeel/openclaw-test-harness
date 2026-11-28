@@ -9,9 +9,11 @@
  */
 
 import type { HookEvent, HookContext } from "../../../../../shared/types.js";
+import { stripEphemeralNoticesFromMessage } from "../../../../../shared/actionable-bridge-logic.js";
 import { createTurnEnergySliceState, type TurnEnergySliceConfig } from "./state.js";
 import {
   startTurnEnergy,
+  detectInLaneSleepCommand,
   evaluateEnergyGate,
   applyToolEnergyDrain,
   finalizeTurnEnergy,
@@ -24,13 +26,18 @@ export type InputGateDecision =
 
 export interface TurnEnergySliceHandle {
   onBeforeAgentRun: (event: HookEvent, ctx?: HookContext) => InputGateDecision;
-  onBeforeToolCall: (ctx?: HookContext) => { block?: boolean; blockReason?: string } | undefined;
+  onBeforeToolCall: (
+    toolName?: string,
+    params?: unknown,
+    ctx?: HookContext,
+  ) => { block?: boolean; blockReason?: string } | undefined;
   onToolResultPersist: (params: {
     sessionId: string;
     toolName: string;
     isZeroDeltaPoll: boolean;
     payloadBytes: number;
   }) => { updated: boolean; remainingEnergy?: number; notice?: string };
+  onBeforeMessageWrite: (event: HookEvent) => HookEvent;
   onAgentEnd: (event: HookEvent, ctx?: HookContext) => void;
   getHealthCard: (sessionId: string) => ReturnType<typeof getSessionHealthCard>;
 }
@@ -68,10 +75,12 @@ export function bindTurnEnergySlice(
   clock: () => number = () => Date.now(),
 ): TurnEnergySliceHandle {
   const state = createTurnEnergySliceState();
+  const pendingInLaneSleep = new Set<string>();
 
   return {
     onBeforeAgentRun(event: HookEvent, ctx?: HookContext): InputGateDecision {
       const sessionId = resolveSessionId(event, ctx);
+      pendingInLaneSleep.delete(sessionId);
       const prompt = extractPrompt(event);
       const trigger = typeof ctx?.trigger === "string" ? ctx.trigger : undefined;
       const isHeartbeat = ctx?.isHeartbeat === true;
@@ -103,8 +112,11 @@ export function bindTurnEnergySlice(
       }
       return { outcome: "pass" };
     },
-    onBeforeToolCall(ctx?: HookContext) {
+    onBeforeToolCall(toolName?: string, params?: unknown, ctx?: HookContext) {
       const sessionId = resolveSessionId(undefined, ctx);
+      if (toolName && detectInLaneSleepCommand(toolName, params)) {
+        pendingInLaneSleep.add(sessionId);
+      }
       const gate = evaluateEnergyGate(state, config, sessionId);
       if (gate.blocked) {
         return { block: true, blockReason: gate.blockReason };
@@ -112,7 +124,18 @@ export function bindTurnEnergySlice(
       return undefined;
     },
     onToolResultPersist(params) {
-      return applyToolEnergyDrain(state, config, { ...params, nowMs: clock() });
+      const hasInLaneSleep = pendingInLaneSleep.delete(params.sessionId);
+      return applyToolEnergyDrain(state, config, {
+        ...params,
+        hasInLaneSleep,
+        nowMs: clock(),
+      });
+    },
+    onBeforeMessageWrite(event: HookEvent): HookEvent {
+      if (event && event.message) {
+        return { ...event, message: stripEphemeralNoticesFromMessage(event.message) };
+      }
+      return event;
     },
     onAgentEnd(event: HookEvent, ctx?: HookContext) {
       const sessionId = resolveSessionId(event, ctx);

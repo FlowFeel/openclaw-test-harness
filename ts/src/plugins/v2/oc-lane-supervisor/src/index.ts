@@ -20,6 +20,8 @@ import {
 import type { SessionTier } from "../../../shared/efficiency-energy-logic.js";
 import { appendNoticeToToolMessage } from "../../../shared/actionable-bridge-logic.js";
 import type { TruncationOptions } from "./tool-result-hygiene-logic.js";
+import type { SpillIO } from "./slices/payload-spill/io.js";
+import { bindPayloadSpillSlice } from "./slices/payload-spill/slice.js";
 import { DEFAULT_LANE_CAP_MS, DEFAULT_WARN_RATIO } from "./forecaster-logic.js";
 import type { SessionsReader, SessionsWriter } from "./sessions-io.js";
 import type { HistoryReader } from "./forecaster-io.js";
@@ -61,6 +63,13 @@ export interface LaneSupervisorConfig extends TruncationOptions {
   topicProvisioningIO?: TopicProvisioningIO;
   enableTopicProvisioning?: boolean;
   workspaceRoot?: string;
+  enablePayloadSpill?: boolean;
+  spillBaseDir?: string;
+  spillMaxInlineBytes?: number;
+  spillHeadLines?: number;
+  spillTailLines?: number;
+  spillExemptTools?: string[];
+  spillIO?: SpillIO;
   clock?: () => number;
 }
 
@@ -122,6 +131,16 @@ export default definePluginEntry({
         minBurstSize: cfg.rollupMinBurstSize ?? 4,
         tailChars: cfg.rollupTailChars,
       },
+    });
+
+    const payloadSpill = bindPayloadSpillSlice(api, {
+      enabled: cfg.enablePayloadSpill ?? true,
+      baseDir: cfg.spillBaseDir,
+      maxInlineBytes: cfg.spillMaxInlineBytes,
+      headLines: cfg.spillHeadLines,
+      tailLines: cfg.spillTailLines,
+      exemptTools: cfg.spillExemptTools,
+      io: cfg.spillIO,
     });
 
     const admission = bindTopicAdmissionSlice(api, {
@@ -186,14 +205,24 @@ export default definePluginEntry({
       const toolName = String(event.toolName ?? "");
       const breakerGate = toolHygiene.onBeforeToolCall(toolName, event.params);
       if (breakerGate?.block) return breakerGate;
-      return energy.onBeforeToolCall(ctx);
+      return energy.onBeforeToolCall(toolName, event.params, ctx);
     });
 
     api.on("tool_result_persist", (event: HookEvent, ctx?: HookContext) => {
       const sessionId = resolveSessionId(event, ctx);
       const toolName = String(event.toolName ?? "");
       const pollRes = poll.onToolResultPersist({ sessionId, toolName, message: event.message });
-      const hygieneRes = toolHygiene.onToolResultPersist({ sessionId, toolName, message: pollRes.message });
+      const spillRes = payloadSpill.onToolResultPersist({
+        sessionId,
+        toolName,
+        message: pollRes.message,
+      });
+      const hygieneRes = toolHygiene.onToolResultPersist({
+        sessionId,
+        toolName,
+        message: spillRes.message,
+        skipTruncation: spillRes.spilled,
+      });
       const payloadBytes = JSON.stringify(hygieneRes.message ?? "").length;
       const drainRes = energy.onToolResultPersist({
         sessionId,
@@ -207,7 +236,13 @@ export default definePluginEntry({
       return { ...event, message: decoratedMessage };
     });
 
-    api.on("before_message_write", (event: HookEvent) => poll.onBeforeMessageWrite(event));
+    api.on("before_message_write", (event: HookEvent) => {
+      const pollDecision = poll.onBeforeMessageWrite(event);
+      if (pollDecision && typeof pollDecision === "object" && (pollDecision as { block?: boolean }).block) {
+        return pollDecision;
+      }
+      return energy.onBeforeMessageWrite((pollDecision ?? event) as HookEvent);
+    });
     api.on("agent_end", async (event: HookEvent, ctx?: HookContext) => {
       const sessionId = resolveSessionId(event, ctx);
       toolHygiene.onAgentEnd(sessionId);

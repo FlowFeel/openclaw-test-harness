@@ -258,6 +258,22 @@ export function filenameTimestampDelim(): RegExp {
 export const TOKEN_SPLIT_REGEX: Readonly<RegExp> = Object.freeze(/[\s,._-]+/);
 export const PHRASE_SPLIT_REGEX: Readonly<RegExp> = Object.freeze(/[;,]/);
 export const LEADING_SLASH_REGEX: Readonly<RegExp> = Object.freeze(/^[/\\]/);
+
+/**
+ * Matches actual shell `sleep <N>` commands at command start or after shell separators
+ * (`;`, `&&`, `||`, `|`), avoiding false positives inside quoted search patterns.
+ */
+export const IN_LANE_SLEEP_COMMAND_REGEX: Readonly<RegExp> = Object.freeze(
+  /(?:^|[;&|]\s*)sleep\s+\d+/i,
+);
+
+/**
+ * Matches ephemeral energy/bridge notice blocks appended by actionable-bridge-logic.ts
+ * so they can be stripped cleanly before persistent transcript writes without eating tool output.
+ */
+export function ephemeralNoticeRegex(): RegExp {
+  return /\n*\s*\[⚡ Energy:[^\n]*\](?:\n⚡ [^\n]*(?:\n\s*→ [^\n]*)*)?/g;
+}
 export function edgeSlashes(): RegExp {
   return /^[/\\]+|[/\\]+$/g;
 }

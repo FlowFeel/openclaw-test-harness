@@ -21,6 +21,7 @@ export interface ToolHygieneSliceHandle {
     sessionId: string;
     toolName: string;
     message: unknown;
+    skipTruncation?: boolean;
   }) => { message: unknown; truncated: boolean };
   onAgentEnd: (sessionId: string) => { squashedCount: number };
 }
@@ -43,4 +44,3 @@ export function bindToolHygieneSlice(config: ToolHygieneSliceConfig): ToolHygien
     },
   };
 }
-
