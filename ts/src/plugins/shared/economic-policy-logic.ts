@@ -12,6 +12,7 @@
 
 import {
   serialExecOverflow,
+  zeroDeltaStreakMultiplier,
   type ActionEconomicKind,
   type TurnActionCounters,
 } from "./action-counter-logic.js";
@@ -54,6 +55,8 @@ export interface DynamicIncentiveRates {
   serialExecBaseDrain?: number;
   serialExecThreshold?: number;
   serialExecFrictionStep?: number;
+  inLaneSleepDrain?: number;
+  zeroDeltaMaxMultiplier?: number;
   zeroDeltaPenaltyDrain: number;
   zeroDeltaPenaltyPoints: number;
   duplicateArgsPenaltyDrain: number;
@@ -73,6 +76,8 @@ export const DEFAULT_INCENTIVE_RATES: DynamicIncentiveRates = {
   serialExecBaseDrain: 15,
   serialExecThreshold: 8,
   serialExecFrictionStep: 5,
+  inLaneSleepDrain: 75,
+  zeroDeltaMaxMultiplier: 8,
   zeroDeltaPenaltyDrain: 100,
   zeroDeltaPenaltyPoints: 120,
   duplicateArgsPenaltyDrain: 150,
@@ -94,6 +99,7 @@ export interface EnergyActionSpec {
   isDelegation?: boolean;
   isCachedRead?: boolean;
   isTargetedRead?: boolean;
+  hasInLaneSleep?: boolean;
 }
 
 export interface EconomicAdjustment {
@@ -108,6 +114,7 @@ export interface EconomicAdjustment {
 export function classifyEconomicAction(action: EnergyActionSpec): ActionEconomicKind {
   if (action.isDelegation || isDelegationTool(action.toolName)) return "delegation";
   if (isPipelineTool(action.toolName)) return "pipeline";
+  if (action.hasInLaneSleep) return "in_lane_sleep";
   if (isSerialExecTool(action.toolName)) return "serial_exec";
   if (action.isZeroDelta) return "zero_delta_poll";
   if (action.isDuplicateArgs) return "duplicate_args";
@@ -155,15 +162,18 @@ export function evaluateEconomicAdjustment(
   if (kind === "pipeline") {
     drain += rates.pipelineDrain ?? 15;
     habitPointsDelta += rates.pipelinePoints ?? 50;
+  } else if (kind === "in_lane_sleep") {
+    // Positive-incentive friction: extra drain nudges agent toward task_dispatch (+250E rebate), never blocks
+    drain += rates.inLaneSleepDrain ?? 75;
+    penaltiesDelta += 40;
   } else if (kind === "serial_exec") {
     const baseDrain = rates.serialExecBaseDrain ?? 15;
     const threshold = rates.serialExecThreshold ?? 8;
     const step = rates.serialExecFrictionStep ?? 5;
     drain += baseDrain + serialExecOverflow(nextCounters, threshold) * step;
   } else if (kind === "zero_delta_poll") {
-    // Compounded zero-delta poll penalty drain: 100E * 2^(n-1) where n is consecutive zeroDeltaPolls
-    const pollStreak = Math.max(1, nextCounters.zeroDeltaPolls);
-    const multiplier = Math.pow(2, pollStreak - 1);
+    // Bounded compounded drain on consecutive zero-delta polls (1x, 2x, 4x, max 8x; resets on productive action)
+    const multiplier = zeroDeltaStreakMultiplier(nextCounters, rates.zeroDeltaMaxMultiplier ?? 8);
     drain += rates.zeroDeltaPenaltyDrain * multiplier;
     penaltiesDelta += rates.zeroDeltaPenaltyPoints;
   } else if (kind === "duplicate_args") {

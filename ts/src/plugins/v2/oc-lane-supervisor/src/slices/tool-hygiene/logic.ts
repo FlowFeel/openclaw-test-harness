@@ -3,7 +3,8 @@
  * and transient burst rollup transitions.
  *
  * @invariants
- * - Pure logic: zero I/O, zero Date.now(), immutable CheckResult transitions (A1, A2, A6).
+ * - Pure logic: zero I/O, zero Date.now(), zero inline regexes, immutable CheckResult transitions (A1, A2, A6).
+ * - Strict OWA Non-Gating: does not hard-block shell commands such as `sleep`.
  *
  * @dft
  * - Tested via slices/tool-hygiene/tests/logic.spec.ts.
@@ -27,18 +28,6 @@ export function checkToolCircuitBreaker(
   toolName: string,
   params: unknown,
 ): { blocked: boolean; blockReason?: string } {
-  // In-Lane Sleep Gating (§6): Fast-reject shell commands containing sleep \d+ in interactive lanes
-  if (toolName === "exec" && params && typeof params === "object") {
-    const cmd = String((params as Record<string, unknown>).command ?? "");
-    if (/\bsleep\s+\d+/i.test(cmd)) {
-      return {
-        blocked: true,
-        blockReason:
-          "in_lane_sleep_forbidden: Synchronous sleep commands in interactive chat lanes are prohibited to prevent lane timeout kills. Dispatch long-running work via task_dispatch, durable_spawn, or process(yieldMs=...).",
-      };
-    }
-  }
-
   const res = evaluatePreToolCallCircuitBreaker(
     state.breaker,
     toolName,
@@ -51,13 +40,15 @@ export function checkToolCircuitBreaker(
 export function applyToolResultHygiene(
   state: ToolHygieneSliceState,
   config: ToolHygieneSliceConfig,
-  params: { sessionId: string; toolName: string; message: unknown },
+  params: { sessionId: string; toolName: string; message: unknown; skipTruncation?: boolean },
 ): { nextState: ToolHygieneSliceState; message: unknown; truncated: boolean } {
   if (!params.message || typeof params.message !== "object") {
     return { nextState: state, message: params.message, truncated: false };
   }
   const msgObj = params.message as Record<string, unknown>;
-  const trunc = applyToolResultTruncation(msgObj, params.toolName, config.truncation);
+  const trunc = params.skipTruncation
+    ? { message: msgObj, changed: false }
+    : applyToolResultTruncation(msgObj, params.toolName, config.truncation);
   const isError = Boolean(msgObj.isError);
   const nextBreaker = recordToolCallOutcome(state.breaker, params.toolName, undefined, {
     isError,

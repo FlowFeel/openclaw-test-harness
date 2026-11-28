@@ -31,6 +31,7 @@ export {
   createTurnActionCounters,
   recordTurnAction,
   serialExecOverflow,
+  zeroDeltaStreakMultiplier,
   exceedsActionDensity,
   actionsSince,
   type ActionEconomicKind,
@@ -198,6 +199,7 @@ export function applyEnergyAction(
     pipelineActions: 0,
     serialExecStreak: state.serialExecCount ?? 0,
     zeroDeltaPolls: 0,
+    zeroDeltaPollStreak: 0,
   };
 
   const kind = classifyEconomicAction(action);

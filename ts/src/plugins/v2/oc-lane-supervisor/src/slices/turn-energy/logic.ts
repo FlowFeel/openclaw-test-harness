@@ -27,6 +27,7 @@ import {
   evaluateBridgeTrigger,
   renderActionableBridge,
 } from "../../../../../shared/actionable-bridge-logic.js";
+import { IN_LANE_SLEEP_COMMAND_REGEX } from "../../../../../shared/regex-library.js";
 import { evaluateAgentRunAdmission } from "../../idle-guard-logic.js";
 import type { TurnEnergySliceConfig, TurnEnergySliceState } from "./state.js";
 
@@ -88,23 +89,20 @@ export function startTurnEnergy(
   return { suppressed: false, energy };
 }
 
-export function evaluateEnergyGate(
-  state: TurnEnergySliceState,
-  config: TurnEnergySliceConfig,
-  sessionId: string,
-): { blocked: boolean; blockReason?: string } {
-  // Hard 25-Action Ceiling (§6): At 25 actions in a single turn, halt further tool execution
-  // and mandate visible synthesis & child delegation (soft landing).
-  const energy = state.turnEnergy.get(sessionId);
-  if (energy && energy.actionsCount >= 25) {
-    return {
-      blocked: true,
-      blockReason:
-        "action_ceiling_reached: Maximum turn action limit (25) reached. Halt further tool execution, synthesize current findings, and delegate remaining inspection to child subagents (sessions_spawn).",
-    };
-  }
+/** Pure detector for shell `sleep <N>` commands using centralized regex (zero inline regex). */
+export function detectInLaneSleepCommand(toolName: string, params: unknown): boolean {
+  if (toolName !== "exec" || !params || typeof params !== "object") return false;
+  const cmd = String((params as Record<string, unknown>).command ?? "");
+  return IN_LANE_SLEEP_COMMAND_REGEX.test(cmd);
+}
 
-  // Pure OWA Non-Gating: tool execution is otherwise never blocked due to energy exhaustion
+export function evaluateEnergyGate(
+  _state: TurnEnergySliceState,
+  _config: TurnEnergySliceConfig,
+  _sessionId: string,
+): { blocked: boolean; blockReason?: string } {
+  // Strict OWA Laissez-Faire Non-Gating: never hard-block tool execution on energy or action count.
+  // High action density and in-lane sleep are steered via positive rebates & actionable bridges.
   return { blocked: false };
 }
 
@@ -116,6 +114,7 @@ export function applyToolEnergyDrain(
     toolName: string;
     isZeroDeltaPoll: boolean;
     payloadBytes: number;
+    hasInLaneSleep?: boolean;
     nowMs: number;
   },
 ): { updated: boolean; remainingEnergy?: number; notice?: string } {
@@ -136,21 +135,26 @@ export function applyToolEnergyDrain(
       isPoll: params.isZeroDeltaPoll || POLL_TOOLS.has(params.toolName),
       isZeroDelta: params.isZeroDeltaPoll,
       isTargetedRead: TARGETED_READ_TOOLS.has(params.toolName),
+      hasInLaneSleep: params.hasInLaneSleep,
     },
     DEFAULT_ENERGY_CONFIG,
   );
   state.turnEnergy.set(params.sessionId, next);
 
-  const throttle = state.bridgeThrottle.get(params.sessionId) ?? createBridgeThrottleState();
-  const bridge = evaluateBridgeTrigger(next, throttle);
-  state.bridgeThrottle.set(params.sessionId, bridge.nextThrottle);
-
   const header = formatEnergyEnvelopeHeader(next);
   let notice: string | undefined;
-  if (bridge.shouldEmit) {
-    notice = renderActionableBridge(next, header);
-  } else if (config.enableHeaders) {
-    notice = `\n\n${header}`;
+
+  if (params.hasInLaneSleep) {
+    notice = renderActionableBridge(next, header, "in_lane_sleep");
+  } else {
+    const throttle = state.bridgeThrottle.get(params.sessionId) ?? createBridgeThrottleState();
+    const bridge = evaluateBridgeTrigger(next, throttle);
+    state.bridgeThrottle.set(params.sessionId, bridge.nextThrottle);
+    if (bridge.shouldEmit) {
+      notice = renderActionableBridge(next, header, bridge.reason);
+    } else if (config.enableHeaders) {
+      notice = `\n\n${header}`;
+    }
   }
 
   return { updated: true, remainingEnergy: next.remainingEnergy, notice };

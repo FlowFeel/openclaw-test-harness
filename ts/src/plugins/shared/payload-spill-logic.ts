@@ -1,14 +1,15 @@
 /**
- * Payload Spill Logic — pure detection and formatting for large tool results.
+ * Payload Spill Logic — pure detection and 25-head / 10-tail preview formatting
+ * for pragmatic offloading of large tool results without gating.
  *
  * @behavior
- * - Pure logic: zero direct I/O, zero network calls, zero Date.now() (passes clock).
- * - Detects tool results whose serialized representation exceeds maxInlineBytes (default 4096).
- * - Extracts leading preview lines from the content.
- * - Generates clean deterministic descriptor card with relative/absolute spill path hints.
+ * - Pure logic: zero direct I/O, zero network calls, zero Date.now() (A1, A2).
+ * - Detects tool results whose serialized UTF-8 representation exceeds maxInlineBytes (default 4096).
+ * - Builds a 25-head / 10-tail line preview (or maxPreviewLines when explicitly specified).
+ * - Generates a concise, actionable offload pointer card so agents can slice/read effortlessly.
  *
  * @dft
- * - Tested with inline string and object fixtures.
+ * - Tested via slices/payload-spill/tests/logic.spec.ts and bloat-mitigation.spec.ts.
  * @see team/specs/incentive-durable-offload-and-auto-spill-architecture.md
  */
 
@@ -22,30 +23,53 @@ export interface SpillDecision {
 export interface SpillOptions {
   maxInlineBytes?: number;
   maxPreviewLines?: number;
+  headLines?: number;
+  tailLines?: number;
 }
 
 export const DEFAULT_MAX_INLINE_BYTES = 4096;
-export const DEFAULT_MAX_PREVIEW_LINES = 8;
+export const DEFAULT_HEAD_LINES = 25;
+export const DEFAULT_TAIL_LINES = 10;
 
 /**
  * Infer file extension from tool result payload or toolName.
  */
 export function inferSpillExtension(toolName?: string, rawText?: string): string {
-  if (toolName === "ast_parse" || rawText?.trim().startsWith("{:") || rawText?.trim().startsWith("(")) {
+  const trimmed = rawText?.trim() ?? "";
+  if (toolName === "ast_parse" || trimmed.startsWith("{:") || trimmed.startsWith("(")) {
     return "edn";
   }
-  if (rawText?.trim().startsWith("{") || rawText?.trim().startsWith("[")) {
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     try {
-      JSON.parse(rawText.trim());
+      JSON.parse(trimmed);
       return "json";
-    } catch {
-      // not JSON
+    } catch (err) {
+      void err;
     }
   }
   if (toolName === "exec" || toolName === "exec_pipeline" || toolName === "process") {
     return "log";
   }
   return "txt";
+}
+
+function buildHeadTailPreview(
+  rawContent: string,
+  headLines: number,
+  tailLines: number,
+  maxPreviewLines?: number,
+): string {
+  const lines = rawContent.split("\n");
+  if (maxPreviewLines !== undefined) {
+    return lines.slice(0, maxPreviewLines).join("\n").slice(0, 1000);
+  }
+  if (lines.length <= headLines + tailLines) {
+    return lines.join("\n").slice(0, 2000);
+  }
+  const omitted = lines.length - headLines - tailLines;
+  const head = lines.slice(0, headLines).join("\n");
+  const tail = lines.slice(-tailLines).join("\n");
+  return `${head}\n... [${omitted} lines omitted] ...\n${tail}`;
 }
 
 /**
@@ -57,7 +81,6 @@ export function evaluatePayloadSpill(
   options?: SpillOptions,
 ): SpillDecision {
   const maxBytes = options?.maxInlineBytes ?? DEFAULT_MAX_INLINE_BYTES;
-  const maxLines = options?.maxPreviewLines ?? DEFAULT_MAX_PREVIEW_LINES;
   const totalBytes = Buffer.byteLength(rawContent, "utf8");
 
   if (totalBytes <= maxBytes) {
@@ -69,8 +92,9 @@ export function evaluatePayloadSpill(
     };
   }
 
-  const lines = rawContent.split("\n");
-  const preview = lines.slice(0, maxLines).join("\n").slice(0, 1000);
+  const headLines = options?.headLines ?? DEFAULT_HEAD_LINES;
+  const tailLines = options?.tailLines ?? DEFAULT_TAIL_LINES;
+  const preview = buildHeadTailPreview(rawContent, headLines, tailLines, options?.maxPreviewLines);
   const ext = inferSpillExtension(toolName, rawContent);
 
   return {

@@ -1,36 +1,35 @@
-Feature: Empirical Bloat Mitigation & Forensic Telemetry Safeguards
-  As an OpenClaw session supervisor
-  I want dynamic stdout spill buffers, in-lane sleep fast-rejection, escalating poll drain, ephemeral advisories, and a hard 25-action turn ceiling
-  So that transcripts avoid multi-megabyte bloat, runaway sleep chains, and redundant warning spam
+Feature: Empirical Bloat Mitigation & Laissez-Faire OWA Pragmatic Offloading
+  As an OpenClaw lane supervisor
+  I want pragmatic 4KB tool-cruft spill offloading, positive async sleep incentives, bounded consecutive poll drain, ephemeral advisory notices, and non-blocking high-density offload bridges
+  So that transcripts stay compact and agents are steered by positive incentives without hard blocks or deadlocks
 
   Scenario: Tool result exceeding 4KB spills to disk with 25-head / 10-tail preview card
-    Given a tool execution returning 8KB of output
-    When tool_result_persist processes the output
-    Then the full output is written to "/tmp/openclaw-spill/<session>/<tool>-<id>.log"
-    And the in-lane tool result message is truncated to the first 25 and last 10 lines
-    And an explicit spill pointer card is attached
+    Given an oc-lane-supervisor engine with injectable SpillIO
+    When tool_result_persist processes an 8KB exec tool output
+    Then the full output is written to "/tmp/openclaw-spill/<session>/exec-1.log"
+    And the in-lane tool result is replaced with a 25-head / 10-tail preview and pointer card
+    And read tool results remain exempt to prevent spill-read loops
 
-  Scenario: In-lane sleep command is fast-rejected in interactive lanes
+  Scenario: In-lane sleep command is steered via positive offload incentives without hard blocking
     Given an interactive topic session
     When an agent calls "exec" with command "sleep 10 && curl http://localhost:8080"
-    Then before_tool_call rejects the execution with "in_lane_sleep_forbidden"
-    And suggests dispatching via task_dispatch, durable_spawn, or process yieldMs
+    Then before_tool_call does not block the execution
+    And tool_result_persist applies sleep friction and emits a positive task_dispatch offload invitation
 
-  Scenario: Consecutive zero-delta polls incur escalating compounded energy drain
+  Scenario: Consecutive zero-delta polls incur bounded compounded energy drain and reset on productive work
     Given a session with standard turn energy of 1000E
     When the agent issues 3 consecutive zero-delta poll calls
-    Then each consecutive poll doubles the penalty drain (100E * 2^n)
-    And the turn energy exhausts rapidly within 3 polls
+    Then each consecutive poll doubles the penalty drain (100E, 200E, 400E)
+    And a subsequent productive action resets the consecutive poll streak
 
-  Scenario: Ephemeral advisories are visible in prompt envelope but omitted from persistent transcript
-    Given an active agent turn with low energy or high density
-    When the prompt envelope is assembled for the LLM
-    Then the energy and density advisory banner is present in the prompt
-    And when the tool result is persisted to the session transcript
-    Then the warning banner is stripped from the persistent message body
+  Scenario: Ephemeral advisories are visible in transient tool results and stripped cleanly before transcript persistence
+    Given an active agent turn with a decorated toolResult containing an ephemeral energy bridge
+    When before_message_write persists the message
+    Then the ephemeral energy and density advisory banner is stripped
+    And legitimate tool output text is preserved intact
 
-  Scenario: Turn action ceiling enforces hard soft landing at 25 actions
+  Scenario: High turn density at 25+ actions emits positive offload invitation without hard blocking
     Given an agent turn that has reached 25 tool actions
     When the agent attempts a 26th tool call
-    Then before_tool_call blocks the tool execution with "action_ceiling_reached"
-    And instructs the agent to synthesize current findings and delegate remaining work
+    Then before_tool_call does not block execution (Strict OWA Non-Gating)
+    And tool_result_persist emits a positive synthesis and sessions_spawn offload invitation
