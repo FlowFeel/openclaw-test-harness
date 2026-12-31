@@ -408,7 +408,11 @@ export function extractEpistemicManifest(
     const timestampUtc =
       msg.timestampUtc ??
       msg.timestamp_utc ??
-      (typeof msg.timestamp === "string" ? msg.timestamp : new Date(msg.timestamp || 0).toISOString());
+      (typeof msg.timestamp === "string"
+        ? msg.timestamp
+        : typeof msg.timestamp === "number"
+          ? String(msg.timestamp)
+          : "");
 
     verbatimUserLattice.push({
       turnIndex: userTurnCount,
@@ -446,7 +450,7 @@ export function extractEpistemicManifest(
     sessionId: options?.sessionId ?? "unknown",
     lane: options?.lane ?? "main",
     compactionCount: options?.compactionCount ?? 1,
-    projectedAtMs: options?.projectedAtMs ?? Date.now(),
+    projectedAtMs: options?.projectedAtMs ?? 0,
     promptSummary,
     verbatimUserLattice,
     technicalGeometry,

@@ -94,7 +94,7 @@ export function persistEpistemicProjection(
       topicDir = resolve(root, `work/topic-${options.topicId}/state`);
     } else {
       // Derive from lane if formatted as topic:123 or topic-123
-      const match = manifest.lane.match(/topic[:\-](\d+)/i);
+      const match = manifest.lane.match(/topic[:-](\d+)/i);
       const tid = match ? match[1] : "default";
       topicDir = resolve(root, `work/topic-${tid}/state`);
     }

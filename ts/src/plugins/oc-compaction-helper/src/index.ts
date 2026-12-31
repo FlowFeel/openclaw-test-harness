@@ -246,18 +246,20 @@ export default definePluginEntry({
         id: "epistemic",
         label: "Epistemic Projection Compaction Provider",
         async summarize({ messages, customInstructions, previousSummary }) {
+          const sessionAny = api.session as Record<string, unknown> | undefined;
           const lane =
-            api.session?.lane ??
-            api.session?.sessionKey ??
+            (typeof sessionAny?.lane === "string" ? sessionAny.lane : undefined) ??
+            (typeof sessionAny?.sessionKey === "string" ? sessionAny.sessionKey : undefined) ??
             "main";
           const sessionId =
-            api.session?.sessionId ??
-            api.session?.id ??
+            (typeof sessionAny?.sessionId === "string" ? sessionAny.sessionId : undefined) ??
+            (typeof sessionAny?.id === "string" ? sessionAny.id : undefined) ??
             "current";
 
           const manifest: EpistemicProjectionManifest = extractEpistemicManifest(messages, {
             sessionId,
             lane,
+            projectedAtMs: Date.now(),
             customInstructions,
             previousSummary,
           });
