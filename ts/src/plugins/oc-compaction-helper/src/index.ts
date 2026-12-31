@@ -86,6 +86,13 @@ import {
   sweepUnrotatedSessions,
   type MaterializeResult,
 } from "./transcript-materializer-io.js";
+import {
+  extractEpistemicManifest,
+  type EpistemicProjectionManifest,
+} from "./epistemic-projection-logic.js";
+import {
+  persistEpistemicProjection,
+} from "./epistemic-projection-io.js";
 
 export interface CompactionHelperConfig {
   maxTranscriptMb?: number;
@@ -231,12 +238,55 @@ export default definePluginEntry({
           return result.summary;
         },
       });
+
+      // Epistemic Projection Provider (CompactionProvider V2):
+      // Dual-surface projection mapping retiring transcript into structured
+      // verbatim user lattice, technical geometry, and morphic lineage.
+      api.registerCompactionProvider({
+        id: "epistemic",
+        label: "Epistemic Projection Compaction Provider",
+        async summarize({ messages, customInstructions, previousSummary }) {
+          const lane =
+            api.session?.lane ??
+            api.session?.sessionKey ??
+            "main";
+          const sessionId =
+            api.session?.sessionId ??
+            api.session?.id ??
+            "current";
+
+          const manifest: EpistemicProjectionManifest = extractEpistemicManifest(messages, {
+            sessionId,
+            lane,
+            customInstructions,
+            previousSummary,
+          });
+
+          // Write-before-yield persistence to canonical topic state
+          const persistence = persistEpistemicProjection(manifest, {
+            workspaceRoot: process.cwd(),
+          });
+
+          if (persistence.success) {
+            api.logger?.info?.(
+              `[oc-compaction-helper] Epistemic projection persisted: gen=${manifest.compactionCount}, ` +
+                `user_lattice=${manifest.verbatimUserLattice.length}, specs=${manifest.technicalGeometry.codeSpecsExtracted.length} -> ${persistence.ednPath}`
+            );
+          } else {
+            api.logger?.warn?.(
+              `[oc-compaction-helper] Epistemic projection persistence warning: ${persistence.error}`
+            );
+          }
+
+          return manifest.promptSummary;
+        },
+      });
     }
 
     // Issue #35 consistency check: a registered-but-unselected provider is
     // dead code and OC runs its unbounded built-in summarizer silently.
     // Make selection state loud at registration (= gateway boot).
-    const registeredProviderIds = ["literate", "streaming"];
+    const registeredProviderIds = ["literate", "streaming", "epistemic"];
     const selectedOcProviderId =
       typeof api.config === "object" && api.config !== null
         ? (api.config as {
